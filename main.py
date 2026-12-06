@@ -10,14 +10,18 @@ Model ("radar-2", spike-robust absolute-projection forecaster):
    median of the last 7 days, in which case the 7-day median is used.
 
 2. Fading-spike trap.  A burst that jumps to >= 3x the game's early base and
-   is already decaying (median of the last 3 days <= 65% of the recent peak)
-   is a spike fading, not growth: its level falls back to the pre-spike base
-   and its growth is set to zero.  This is the single biggest trap in the
-   data: most of the highest recent-day counts are spikes that fade.
+   is already decaying (median of the last 3 days <= 65% of the recent peak
+   AND the last day itself <= 65% of the peak) is a spike fading, not
+   growth: its level falls back to the pre-spike base and its growth is set
+   to zero.  The last-day condition matters: a steeply rising game whose
+   last day is its peak has a 3-day median well below that peak purely
+   because it is growing fast, and must not be mistaken for a fading burst.
+   This is the single biggest trap in the data: most of the highest
+   recent-day counts are spikes that fade.
 
 3. Absolute projection.  The 30-day trajectory is projected geometrically
-   from the robust level at the fitted growth rate (capped at 0.20/day),
-   growing for 20 days and then flat -- growth does not last forever -- and
+   from the robust level at the fitted growth rate (capped at 0.25/day),
+   growing for 19 days and then flat -- growth does not last forever -- and
    compared with the absolute bar the game must clear (100,000 - visits).
    Games are ranked by log(projected / needed), i.e. by probability of
    crossing, not by raw growth.  Very young games (< 5 days of history) get
@@ -55,9 +59,9 @@ import statistics
 import sys
 
 # --- tuned constants (fitted on the 12 public practice snapshots) ---
-B_MAX = 0.20        # cap on fitted daily log-growth
+B_MAX = 0.25        # cap on fitted daily log-growth
 B_PRIOR = 0.04      # growth prior for games with < 5 days of history
-GROW_DAYS = 20      # days the fitted growth is assumed to last, then flat
+GROW_DAYS = 19      # days the fitted growth is assumed to last, then flat
 MIN_DAYS_FOR_SLOPE = 5
 QUALITY_FAV = 0.25  # weight on z-scored log favorites share
 QUALITY_SESS = 0.30  # weight on z-scored average session length
@@ -108,12 +112,16 @@ def game_features(game):
                           [math.log(d + 1.0) for d in hist])
     # Fading-spike detection: a recent peak far above the early base whose
     # last days are already well below the peak is a burst fading, not
-    # growth.  Level falls back to the pre-spike base.
+    # growth.  The last day must itself have decayed below the peak: a
+    # steeply rising series has its peak on the last day, and its 3-day
+    # median sits below 65% of that peak only because it is growing fast.
+    # Level falls back to the pre-spike base.
     base = statistics.median(hist[:min(7, len(hist))])
     last5 = hist[-min(5, len(hist)):]
     peak = max(last5) if last5 else 0.0
     fading_spike = (peak >= SPIKE_RATIO * max(1.0, base)
-                    and med3 <= SPIKE_DECLINE * max(1.0, peak))
+                    and med3 <= SPIKE_DECLINE * max(1.0, peak)
+                    and hist[-1] <= SPIKE_DECLINE * max(1.0, peak))
     visits = game.get("visits") or 0
     favorites = game.get("favorites") or 0
     fav_share = favorites / visits if visits > 0 else 0.0
